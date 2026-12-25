@@ -1207,7 +1207,7 @@ func (h *Handler) editInlineHTML(ctx context.Context, chatID int64, msgID int, t
 		MessageID:   msgID,
 		Text:        text,
 		ParseMode:   models.ParseModeHTML,
-		ReplyMarkup: markup,
+		ReplyMarkup: inlineReplyMarkup(markup),
 	})
 	if err != nil && !strings.Contains(err.Error(), "message is not modified") {
 		h.logger.Warn("edit inline html message failed", "err", err)

@@ -751,7 +751,7 @@ func (h *Handler) editInlineMessage(ctx context.Context, chatID int64, msgID int
 		ChatID:      chatID,
 		MessageID:   msgID,
 		Text:        text,
-		ReplyMarkup: markup,
+		ReplyMarkup: inlineReplyMarkup(markup),
 	})
 	if err != nil && !strings.Contains(err.Error(), "message is not modified") {
 		h.logger.Warn("edit inline message failed", "err", err)

@@ -206,6 +206,10 @@ func TestScreenshotAIAndInPlaceRegenerationAfterLaterMessages(t *testing.T) {
 		t.Fatalf("expected status message and edited AI answer, sent=%d edited=%d", len(api.sentMessages), len(api.editedMessages))
 	}
 
+	if api.editedMessages[0].ReplyMarkup != nil {
+		t.Fatalf("expected untyped nil ReplyMarkup on thinking status edit, got %#v", api.editedMessages[0].ReplyMarkup)
+	}
+
 	answerMsgID := api.editedMessages[len(api.editedMessages)-1].MessageID
 	answerEdit := api.editedMessages[len(api.editedMessages)-1]
 
