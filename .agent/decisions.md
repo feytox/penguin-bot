@@ -35,3 +35,15 @@
 - Decision: Use `modernc.org/sqlite` (no CGO) and configure `golangci-lint` v2 with `wsl_v5` (replacement for deprecated `wsl`).
 - Reason: Static Go builds in Docker stay fast and simple without a C toolchain; `golangci-lint` 2.16.0 is installed locally and deprecates `wsl` in favor of `wsl_v5`.
 - Rejected alternative: CGO `mattn/go-sqlite3`.
+
+## 26-12-25: Encrypted provider API keys via `MASTER_KEY` without SSRF `netguard`
+
+- Decision: Encrypt LLM provider API keys in SQLite with AES-256-GCM using a required 32-byte base64 `MASTER_KEY` env var, and do not restrict provider URLs to public IPs.
+- Reason: Keeping `MASTER_KEY` in `.env` outside the SQLite volume protects keys if the DB file leaks. Skipping `netguard` lets whitelisted owners connect local/VPN OpenAI-compatible servers (Ollama/vLLM/LM Studio).
+- Rejected alternatives: Auto-generating a key file next to `penguin.db` in `/data`; blocking private IPs with `netguard`.
+
+## 26-12-25: RAM-only generation cache and single-message non-streaming LLM replies
+
+- Decision: Keep screenshot + prompt snapshots for regeneration in a bounded in-memory cache (`genCache`), render each LLM answer as a single edited Telegram message (<= 4096 chars, HTML with plain-text fallback), and do not implement streaming.
+- Reason: User prefers no DB overhead for regeneration history and finds Telegram streaming inconvenient; a single edited message guarantees reliable in-place regeneration even after later messages appear in the chat.
+- Rejected alternatives: Persisting generation images in SQLite; splitting long answers across multiple messages; streaming edits.

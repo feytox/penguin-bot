@@ -41,5 +41,25 @@
       "SQLite database and auto-generated TLS certificate persist across container restarts via a mounted volume"
     ],
     "passes": true
+  },
+  {
+    "id": "llm-providers-models-prompts",
+    "description": "Manage LLM providers, models, and prompt presets in Telegram Settings",
+    "acceptance": [
+      "User can add OpenRouter, Gemini API, and OpenAI-compatible providers via Telegram dialogs; the bot deletes the API key message and encrypts the key in SQLite with AES-256-GCM",
+      "User can add multiple models, test a model, edit its parameters, and pick one primary model",
+      "User can create, edit, delete, and switch named prompt presets, with one default prompt created automatically"
+    ],
+    "passes": false
+  },
+  {
+    "id": "screenshot-ai-and-regen",
+    "description": "Analyze primary-monitor screenshots with the primary LLM and regenerate answers in place with any configured model",
+    "acceptance": [
+      "Single-row persistent Reply keyboard shows `[Скриншот] [Скрин + AI] [Настройки]` and returns only the LLM answer without duplicating the screenshot",
+      "Tapping `[Повторить]` or `[Другая модель]` replaces the answer message in place using the cached screenshot and original prompt, even after newer messages are sent",
+      "Failed regeneration restores the previous answer with an error note instead of losing it"
+    ],
+    "passes": false
   }
 ]
