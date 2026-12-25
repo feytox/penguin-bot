@@ -235,12 +235,6 @@ func (h *Handler) handleScreenshotAI(ctx context.Context, userID, chatID int64) 
 	h.editPlainMessage(ctx, chatID, statusMsg.ID, fmt.Sprintf("Думаю (%s)...", modelInfo.DisplayName), nil)
 
 	answerText, err := h.callModelWithImage(ctx, userID, modelInfo.ID, prompt.Body, prepared)
-	if err != nil {
-		h.logger.Warn("llm completion failed", "model_id", modelInfo.ID, "err", err)
-		h.editPlainMessage(ctx, chatID, statusMsg.ID, fmt.Sprintf("Ошибка (%s): %s", modelInfo.DisplayName, describeLLMError(err)), nil)
-
-		return
-	}
 
 	genID := h.gens.put(&generation{
 		OwnerTGID:  userID,
@@ -254,6 +248,14 @@ func (h *Handler) handleScreenshotAI(ctx context.Context, userID, chatID int64) 
 	})
 
 	markup := h.buildRegenKeyboard(ctx, userID, genID)
+
+	if err != nil {
+		h.logger.Warn("llm completion failed", "model_id", modelInfo.ID, "err", err)
+		h.editPlainMessage(ctx, chatID, statusMsg.ID, fmt.Sprintf("Ошибка (%s): %s", modelInfo.DisplayName, describeLLMError(err)), markup)
+
+		return
+	}
+
 	h.editAIResponseMessage(ctx, chatID, statusMsg.ID, modelInfo.DisplayName, answerText, "", markup)
 }
 
@@ -389,7 +391,7 @@ func (h *Handler) regenerateMessage(ctx context.Context, cb *models.CallbackQuer
 		h.answerCallback(ctx, cb.ID, "Модель удалена или не найдена")
 
 		markup := h.buildRegenKeyboard(ctx, userID, genID)
-		h.editAIResponseMessage(ctx, chatID, msgID, gen.ModelLabel, gen.LastText, "Выбранная модель больше не существует.", markup)
+		h.restoreGenerationAfterError(ctx, chatID, msgID, gen, "Выбранная модель больше не существует.", markup)
 
 		return
 	}
@@ -404,7 +406,7 @@ func (h *Handler) regenerateMessage(ctx context.Context, cb *models.CallbackQuer
 
 		note := fmt.Sprintf("Ошибка (%s): %s", targetModel.DisplayName, describeLLMError(err))
 		markup := h.buildRegenKeyboard(ctx, userID, genID)
-		h.editAIResponseMessage(ctx, chatID, msgID, gen.ModelLabel, gen.LastText, note, markup)
+		h.restoreGenerationAfterError(ctx, chatID, msgID, gen, note, markup)
 
 		return
 	}
@@ -412,6 +414,16 @@ func (h *Handler) regenerateMessage(ctx context.Context, cb *models.CallbackQuer
 	h.gens.finish(genID, targetModel.ID, targetModel.DisplayName, answerText, true)
 	markup := h.buildRegenKeyboard(ctx, userID, genID)
 	h.editAIResponseMessage(ctx, chatID, msgID, targetModel.DisplayName, answerText, "", markup)
+}
+
+func (h *Handler) restoreGenerationAfterError(ctx context.Context, chatID int64, msgID int, gen generation, note string, markup *models.InlineKeyboardMarkup) {
+	if strings.TrimSpace(gen.LastText) == "" {
+		h.editPlainMessage(ctx, chatID, msgID, note, markup)
+
+		return
+	}
+
+	h.editAIResponseMessage(ctx, chatID, msgID, gen.ModelLabel, gen.LastText, note, markup)
 }
 
 func (h *Handler) callModelWithImage(ctx context.Context, userID int64, modelID, promptText string, img llm.Image) (string, error) {

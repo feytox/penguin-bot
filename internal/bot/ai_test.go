@@ -362,3 +362,80 @@ func TestPromptDialogCancelAndStaleRegen(t *testing.T) {
 		t.Fatalf("expected stale regen to clear reply markup")
 	}
 }
+
+func TestInitialAIFailureAllowsSwitchingModelInPlace(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	const uid int64 = 7004
+
+	fakeClient := &fakeLLMClient{
+		fn: func(req llm.Request) (llm.Response, error) {
+			if req.Model == "bad-model" {
+				return llm.Response{}, &llm.Error{Provider: "OpenRouter", Status: 503, Message: "Provider returned error"}
+			}
+
+			return llm.Response{Text: "Recovered answer"}, nil
+		},
+	}
+
+	handler, api, st, h := newTestAIBotEnv(t, uid, fakeClient)
+
+	clientInfo, _, err := st.CreateClient(ctx, uid, "laptop")
+	if err != nil {
+		t.Fatalf("CreateClient() error = %v", err)
+	}
+
+	h.online[clientInfo.ID] = true
+
+	p, err := st.CreateProvider(ctx, uid, "openrouter", "OR", "", "sk-or-secret-1234")
+	if err != nil {
+		t.Fatalf("CreateProvider() error = %v", err)
+	}
+
+	if _, createErr := st.CreateModel(ctx, uid, p.ID, "bad-model", "BadModel", nil, 0); createErr != nil {
+		t.Fatalf("CreateModel(bad) error = %v", createErr)
+	}
+
+	goodModel, err := st.CreateModel(ctx, uid, p.ID, "good-model", "GoodModel", nil, 0)
+	if err != nil {
+		t.Fatalf("CreateModel(good) error = %v", err)
+	}
+
+	handler.HandleUpdate(ctx, &models.Update{
+		Message: &models.Message{ID: 1, Chat: models.Chat{ID: uid}, From: &models.User{ID: uid}, Text: btnScreenshotAI},
+	})
+
+	errEdit := api.editedMessages[len(api.editedMessages)-1]
+	if !strings.Contains(errEdit.Text, "Ошибка (BadModel)") {
+		t.Fatalf("expected error message, got: %s", errEdit.Text)
+	}
+
+	kb, ok := errEdit.ReplyMarkup.(*models.InlineKeyboardMarkup)
+	if !ok || len(kb.InlineKeyboard) != 1 || len(kb.InlineKeyboard[0]) != 2 {
+		t.Fatalf("expected regen buttons on initial error, got %#v", errEdit.ReplyMarkup)
+	}
+
+	genID := strings.TrimPrefix(kb.InlineKeyboard[0][0].CallbackData, cbRegenSame)
+
+	handler.HandleUpdate(ctx, &models.Update{
+		CallbackQuery: &models.CallbackQuery{
+			ID:   "cb-switch",
+			From: models.User{ID: uid},
+			Data: cbRegenModel + genID + ":" + goodModel.ID,
+			Message: models.MaybeInaccessibleMessage{
+				Message: &models.Message{ID: errEdit.MessageID, Chat: models.Chat{ID: uid}},
+			},
+		},
+	})
+
+	recovered := api.editedMessages[len(api.editedMessages)-1]
+	if recovered.MessageID != errEdit.MessageID {
+		t.Fatalf("expected in-place edit of msg %d, got %d", errEdit.MessageID, recovered.MessageID)
+	}
+
+	if !strings.Contains(recovered.Text, "<b>GoodModel</b>") || !strings.Contains(recovered.Text, "Recovered answer") {
+		t.Fatalf("unexpected recovered text: %s", recovered.Text)
+	}
+}
