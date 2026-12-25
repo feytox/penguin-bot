@@ -15,13 +15,16 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/feytox/penguin-bot/internal/secrets"
 )
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 var (
 	ErrNotFound     = errors.New("not found")
 	ErrInvalidToken = errors.New("invalid client token")
+	ErrNoMasterKey  = errors.New("encryption box is not configured")
 )
 
 type Client struct {
@@ -37,14 +40,25 @@ type UserSettings struct {
 	TGUserID       int64
 	ActiveClientID string
 	SendAsDocument bool
+	ActiveModelID  string
+	ActivePromptID string
 	UpdatedAt      time.Time
 }
 
-type Store struct {
-	db *sql.DB
+type Option func(*Store)
+
+func WithEncryptionBox(box *secrets.Box) Option {
+	return func(s *Store) {
+		s.box = box
+	}
 }
 
-func Open(ctx context.Context, path string) (*Store, error) {
+type Store struct {
+	db  *sql.DB
+	box *secrets.Box
+}
+
+func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, fmt.Errorf("create db directory: %w", err)
@@ -81,6 +95,13 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 
 	s := &Store{db: db}
+
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 
@@ -139,6 +160,51 @@ PRAGMA user_version = 1;`
 
 		if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
 			return fmt.Errorf("apply schema v1: %w", err)
+		}
+	}
+
+	if version < 2 {
+		const schemaV2 = `
+CREATE TABLE providers (
+	id TEXT PRIMARY KEY,
+	owner_tg_id INTEGER NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter', 'gemini')),
+	name TEXT NOT NULL,
+	base_url TEXT NOT NULL DEFAULT '',
+	api_key_enc BLOB NOT NULL,
+	api_key_hint TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_providers_owner ON providers(owner_tg_id);
+CREATE TABLE models (
+	id TEXT PRIMARY KEY,
+	provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+	owner_tg_id INTEGER NOT NULL,
+	model_name TEXT NOT NULL,
+	display_name TEXT NOT NULL,
+	temperature REAL,
+	max_tokens INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_models_provider ON models(provider_id);
+CREATE INDEX idx_models_owner ON models(owner_tg_id);
+CREATE TABLE prompts (
+	id TEXT PRIMARY KEY,
+	owner_tg_id INTEGER NOT NULL,
+	name TEXT NOT NULL,
+	body TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_prompts_owner ON prompts(owner_tg_id);
+ALTER TABLE user_settings ADD COLUMN active_model_id TEXT REFERENCES models(id) ON DELETE SET NULL;
+ALTER TABLE user_settings ADD COLUMN active_prompt_id TEXT REFERENCES prompts(id) ON DELETE SET NULL;
+PRAGMA user_version = 2;`
+
+		if _, err := tx.ExecContext(ctx, schemaV2); err != nil {
+			return fmt.Errorf("apply schema v2: %w", err)
 		}
 	}
 
@@ -398,14 +464,18 @@ func (s *Store) GetUserSettings(ctx context.Context, tgUserID int64) (UserSettin
 	var (
 		activeClientID sql.NullString
 		sendAsDocument int
+		activeModelID  sql.NullString
+		activePromptID sql.NullString
 		updatedAt      int64
 	)
 
 	err := s.db.QueryRowContext(
 		ctx,
-		`SELECT active_client_id, send_as_document, updated_at FROM user_settings WHERE tg_user_id = ?`,
+		`SELECT active_client_id, send_as_document, active_model_id, active_prompt_id, updated_at
+		 FROM user_settings
+		 WHERE tg_user_id = ?`,
 		tgUserID,
-	).Scan(&activeClientID, &sendAsDocument, &updatedAt)
+	).Scan(&activeClientID, &sendAsDocument, &activeModelID, &activePromptID, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserSettings{TGUserID: tgUserID}, nil
 	}
@@ -418,6 +488,8 @@ func (s *Store) GetUserSettings(ctx context.Context, tgUserID int64) (UserSettin
 		TGUserID:       tgUserID,
 		ActiveClientID: activeClientID.String,
 		SendAsDocument: sendAsDocument != 0,
+		ActiveModelID:  activeModelID.String,
+		ActivePromptID: activePromptID.String,
 		UpdatedAt:      time.Unix(updatedAt, 0).UTC(),
 	}, nil
 }
