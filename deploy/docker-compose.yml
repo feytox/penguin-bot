@@ -1,0 +1,21 @@
+services:
+  penguin-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      LISTEN_ADDR: ":8443"
+      DATA_DIR: "/data"
+      PUBLIC_PORT: "${PUBLIC_PORT:-${HOST_PORT:-8443}}"
+      TLS_MODE: "${TLS_MODE:-auto}"
+    ports:
+      - "${HOST_PORT:-8443}:8443"
+    volumes:
+      - penguin_data:/data
+
+volumes:
+  penguin_data:
