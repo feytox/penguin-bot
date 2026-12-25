@@ -42,6 +42,10 @@ linters:
         linters:
           - gosec
         text: "G402"
+      - path: internal/client/daemon\.go
+        linters:
+          - gosec
+        text: "G204"
 
 formatters:
   enable:
