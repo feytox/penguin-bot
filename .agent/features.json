@@ -19,7 +19,7 @@
       "Client connects over WSS verifying the server TLS certificate SHA-256 pin and rejects a mismatched certificate",
       "Client reconnects automatically with backoff after server restart or temporary network loss"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "silent-kde-screenshot",
@@ -40,6 +40,6 @@
       "Server port, Telegram token, allowed user IDs, public host, and TLS mode are configured via `.env` without hardcoded defaults",
       "SQLite database and auto-generated TLS certificate persist across container restarts via a mounted volume"
     ],
-    "passes": false
+    "passes": true
   }
 ]
