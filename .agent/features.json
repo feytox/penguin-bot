@@ -1,0 +1,45 @@
+[
+  {
+    "id": "client-pairing",
+    "description": "Pair, list, switch, and revoke desktop clients from Telegram settings",
+    "acceptance": [
+      "Whitelisted Telegram user opens Settings and creates a new client, receiving a one-time setup command with server URL, bearer token, and TLS certificate SHA-256 fingerprint",
+      "Running `penguin-client setup` saves the config to ~/.config/penguin-bot/config.json with mode 0600",
+      "Only a hashed token is stored in SQLite; revoking a client disconnects it and rejects future connections",
+      "Non-whitelisted Telegram users receive no response from the bot"
+    ],
+    "passes": false
+  },
+  {
+    "id": "client-background-lifecycle",
+    "description": "Silent CLI background lifecycle and reliable WebSocket connection with TLS pinning",
+    "acceptance": [
+      "`penguin-client start` detaches from the terminal immediately, writes a PID file, and stays running in the background",
+      "`penguin-client status` reports running state and `penguin-client stop` shuts the daemon down cleanly",
+      "Client connects over WSS verifying the server TLS certificate SHA-256 pin and rejects a mismatched certificate",
+      "Client reconnects automatically with backoff after server restart or temporary network loss"
+    ],
+    "passes": false
+  },
+  {
+    "id": "silent-kde-screenshot",
+    "description": "Take a silent primary-monitor screenshot on KDE Plasma 6 Wayland and send it to Telegram",
+    "acceptance": [
+      "Tapping the Screenshot button in the single-row Telegram reply keyboard triggers capture on the active client and returns the screenshot",
+      "Capture uses KWin ScreenShot2 over D-Bus pipe FD without writing files to disk, showing UI/notifications, or touching the clipboard",
+      "Taking a screenshot does not stop or disturb an active KDE ScreenCast session",
+      "User can toggle between sending screenshots as Photo or Document (original PNG) in Telegram Settings"
+    ],
+    "passes": false
+  },
+  {
+    "id": "vm-docker-deploy",
+    "description": "Deploy the server on a VM via Docker Compose on a custom port",
+    "acceptance": [
+      "`docker compose -f deploy/docker-compose.yml build` succeeds cleanly",
+      "Server port, Telegram token, allowed user IDs, public host, and TLS mode are configured via `.env` without hardcoded defaults",
+      "SQLite database and auto-generated TLS certificate persist across container restarts via a mounted volume"
+    ],
+    "passes": false
+  }
+]
