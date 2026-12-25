@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/feytox/penguin-bot/internal/secrets"
 )
 
 const (
@@ -17,6 +20,7 @@ const (
 type serverConfig struct {
 	TelegramToken  string
 	AllowedUserIDs []int64
+	MasterKey      []byte
 	ListenAddr     string
 	PublicHost     string
 	PublicPort     string
@@ -35,6 +39,11 @@ func loadConfig(getenv func(string) string) (serverConfig, error) {
 	}
 
 	allowed, err := parseAllowedIDs(getenv("ALLOWED_USER_IDS"))
+	if err != nil {
+		return serverConfig{}, err
+	}
+
+	masterKey, err := parseMasterKey(getenv("MASTER_KEY"))
 	if err != nil {
 		return serverConfig{}, err
 	}
@@ -76,12 +85,31 @@ func loadConfig(getenv func(string) string) (serverConfig, error) {
 	return serverConfig{
 		TelegramToken:  token,
 		AllowedUserIDs: allowed,
+		MasterKey:      masterKey,
 		ListenAddr:     listenAddr,
 		PublicHost:     publicHost,
 		PublicPort:     publicPort,
 		DataDir:        dataDir,
 		TLSMode:        tlsMode,
 	}, nil
+}
+
+func parseMasterKey(raw string) ([]byte, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("MASTER_KEY is required")
+	}
+
+	key, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("MASTER_KEY must be base64: %w", err)
+	}
+
+	if len(key) != secrets.KeySize {
+		return nil, fmt.Errorf("MASTER_KEY must decode to %d bytes, got %d", secrets.KeySize, len(key))
+	}
+
+	return key, nil
 }
 
 func (c serverConfig) PublicWSURL() string {

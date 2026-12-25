@@ -18,6 +18,8 @@ import (
 
 	"github.com/feytox/penguin-bot/internal/bot"
 	"github.com/feytox/penguin-bot/internal/hub"
+	"github.com/feytox/penguin-bot/internal/llm/registry"
+	"github.com/feytox/penguin-bot/internal/secrets"
 	"github.com/feytox/penguin-bot/internal/store"
 	"github.com/feytox/penguin-bot/internal/tlsutil"
 )
@@ -40,7 +42,12 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, filepath.Join(cfg.DataDir, "penguin.db"))
+	box, err := secrets.New(cfg.MasterKey)
+	if err != nil {
+		return fmt.Errorf("init encryption box: %w", err)
+	}
+
+	st, err := store.Open(ctx, filepath.Join(cfg.DataDir, "penguin.db"), store.WithEncryptionBox(box))
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}
@@ -99,10 +106,13 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("init telegram bot: %w", err)
 	}
 
+	llmReg := registry.New()
+
 	botHandler, err = bot.NewHandler(tg, st, h, bot.Config{
 		AllowedUserIDs: cfg.AllowedUserIDs,
 		PublicWSURL:    cfg.PublicWSURL(),
 		CertPin:        certPin,
+		LLMRegistry:    llmReg,
 	}, logger)
 	if err != nil {
 		return fmt.Errorf("init bot handler: %w", err)
