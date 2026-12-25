@@ -265,6 +265,10 @@ func TestScreenshotAIAndInPlaceRegenerationAfterLaterMessages(t *testing.T) {
 		t.Fatalf("expected cached image to be sent on regeneration")
 	}
 
+	if fakeClient.reqs[0].System != store.DefaultPromptBody || fakeClient.reqs[0].Messages[0].Content != "" {
+		t.Fatalf("expected prompt in System and image-only user message, got system=%q content=%q", fakeClient.reqs[0].System, fakeClient.reqs[0].Messages[0].Content)
+	}
+
 	failNext = true
 
 	handler.HandleUpdate(ctx, &models.Update{

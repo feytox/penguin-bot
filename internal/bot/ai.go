@@ -430,13 +430,13 @@ func (h *Handler) callModelWithImage(ctx context.Context, userID int64, modelID,
 
 	resp, err := client.Complete(reqCtx, llm.Request{
 		Model:       modelInfo.Name,
+		System:      promptText,
 		Temperature: modelInfo.Temperature,
 		MaxTokens:   modelInfo.MaxTokens,
 		Messages: []llm.Message{
 			{
-				Role:    llm.RoleUser,
-				Content: promptText,
-				Images:  []llm.Image{img},
+				Role:   llm.RoleUser,
+				Images: []llm.Image{img},
 			},
 		},
 	})
