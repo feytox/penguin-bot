@@ -8,7 +8,7 @@
       "Only a hashed token is stored in SQLite; revoking a client disconnects it and rejects future connections",
       "Non-whitelisted Telegram users receive no response from the bot"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "client-background-lifecycle",
@@ -30,7 +30,7 @@
       "Taking a screenshot does not stop or disturb an active KDE ScreenCast session",
       "User can toggle between sending screenshots as Photo or Document (original PNG) in Telegram Settings"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "vm-docker-deploy",
