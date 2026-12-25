@@ -14,6 +14,8 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/feytox/penguin-bot/internal/hub"
+	"github.com/feytox/penguin-bot/internal/llm"
+	"github.com/feytox/penguin-bot/internal/llm/registry"
 	"github.com/feytox/penguin-bot/internal/store"
 )
 
@@ -36,6 +38,7 @@ const (
 type API interface {
 	SendMessage(ctx context.Context, params *tgbot.SendMessageParams) (*models.Message, error)
 	EditMessageText(ctx context.Context, params *tgbot.EditMessageTextParams) (*models.Message, error)
+	EditMessageReplyMarkup(ctx context.Context, params *tgbot.EditMessageReplyMarkupParams) (*models.Message, error)
 	DeleteMessage(ctx context.Context, params *tgbot.DeleteMessageParams) (bool, error)
 	SendPhoto(ctx context.Context, params *tgbot.SendPhotoParams) (*models.Message, error)
 	SendDocument(ctx context.Context, params *tgbot.SendDocumentParams) (*models.Message, error)
@@ -51,6 +54,25 @@ type Store interface {
 	GetUserSettings(ctx context.Context, tgUserID int64) (store.UserSettings, error)
 	SetActiveClient(ctx context.Context, tgUserID int64, clientID string) error
 	SetSendAsDocument(ctx context.Context, tgUserID int64, asDocument bool) error
+	CreateProvider(ctx context.Context, ownerTGID int64, kind, name, baseURL, apiKey string) (store.Provider, error)
+	UpdateProvider(ctx context.Context, ownerTGID int64, providerID, name, baseURL, apiKey string) (store.Provider, error)
+	DeleteProvider(ctx context.Context, ownerTGID int64, providerID string) error
+	ListProviders(ctx context.Context, ownerTGID int64) ([]store.Provider, error)
+	CreateModel(ctx context.Context, ownerTGID int64, providerID, name, displayName string, temperature *float64, maxTokens int64) (store.Model, error)
+	UpdateModel(ctx context.Context, ownerTGID int64, modelID, name, displayName string, temperature *float64, maxTokens int64) (store.Model, error)
+	DeleteModel(ctx context.Context, ownerTGID int64, modelID string) error
+	ListModels(ctx context.Context, ownerTGID int64) ([]store.Model, error)
+	ListModelsByProvider(ctx context.Context, ownerTGID int64, providerID string) ([]store.Model, error)
+	GetModel(ctx context.Context, ownerTGID int64, modelID string) (store.Model, error)
+	GetModelWithProvider(ctx context.Context, ownerTGID int64, modelID string) (store.Model, store.Provider, error)
+	SetActiveModel(ctx context.Context, tgUserID int64, modelID string) error
+	EnsureDefaultPrompt(ctx context.Context, ownerTGID int64) (store.Prompt, error)
+	CreatePrompt(ctx context.Context, ownerTGID int64, name, body string) (store.Prompt, error)
+	UpdatePrompt(ctx context.Context, ownerTGID int64, promptID, name, body string) (store.Prompt, error)
+	DeletePrompt(ctx context.Context, ownerTGID int64, promptID string) error
+	ListPrompts(ctx context.Context, ownerTGID int64) ([]store.Prompt, error)
+	GetPrompt(ctx context.Context, ownerTGID int64, promptID string) (store.Prompt, error)
+	SetActivePrompt(ctx context.Context, tgUserID int64, promptID string) error
 }
 
 type Hub interface {
@@ -59,22 +81,33 @@ type Hub interface {
 	Disconnect(clientID string)
 }
 
+type LLMRegistry interface {
+	Client(ctx context.Context, p registry.Provider) (llm.Client, error)
+	Invalidate(providerID string)
+}
+
 type Config struct {
 	AllowedUserIDs    []int64
 	PublicWSURL       string
 	CertPin           string
 	ScreenshotTimeout time.Duration
+	LLMTimeout        time.Duration
+	LLMRegistry       LLMRegistry
 }
 
 type Handler struct {
 	api               API
 	store             Store
 	hub               Hub
+	llmReg            LLMRegistry
 	logger            *slog.Logger
 	allowed           map[int64]struct{}
 	publicWSURL       string
 	certPin           string
 	screenshotTimeout time.Duration
+	llmTimeout        time.Duration
+	dialogs           *dialogStore
+	gens              *genCache
 	now               func() time.Time
 }
 
@@ -109,16 +142,27 @@ func NewHandler(api API, st Store, h Hub, cfg Config, logger *slog.Logger) (*Han
 		timeout = defaultScreenshotTimeout
 	}
 
+	llmTimeout := cfg.LLMTimeout
+	if llmTimeout <= 0 {
+		llmTimeout = defaultLLMTMO
+	}
+
+	nowFn := time.Now
+
 	return &Handler{
 		api:               api,
 		store:             st,
 		hub:               h,
+		llmReg:            cfg.LLMRegistry,
 		logger:            logger,
 		allowed:           allowed,
 		publicWSURL:       cfg.PublicWSURL,
 		certPin:           cfg.CertPin,
 		screenshotTimeout: timeout,
-		now:               time.Now,
+		llmTimeout:        llmTimeout,
+		dialogs:           newDialogStore(nowFn),
+		gens:              newGenCache(maxGenCache),
+		now:               nowFn,
 	}, nil
 }
 
@@ -161,17 +205,44 @@ func (h *Handler) handleMessage(ctx context.Context, msg *models.Message) {
 	userID := msg.From.ID
 	chatID := msg.Chat.ID
 
+	if text == "/cancel" {
+		if h.dialogs.cancel(userID) {
+			h.sendText(ctx, chatID, "Отменено.")
+		} else {
+			h.sendText(ctx, chatID, "Нечего отменять.")
+		}
+
+		return
+	}
+
+	if isMainActionOrCommand(text) {
+		h.dialogs.cancel(userID)
+	} else if h.dialogs.has(userID) {
+		h.handleDialogAnswer(ctx, msg)
+
+		return
+	}
+
 	switch {
 	case text == "/start":
 		h.handleStart(ctx, userID, chatID)
 	case text == btnScreenshot || text == "/screenshot" || text == "/screen":
 		h.handleScreenshot(ctx, userID, chatID)
+	case text == btnScreenshotAI || text == "/ai":
+		h.handleScreenshotAI(ctx, userID, chatID)
 	case text == btnSettings || text == "/settings":
 		h.sendSettingsMessage(ctx, userID, chatID)
 	case strings.HasPrefix(text, "/add"):
 		name := strings.TrimSpace(strings.TrimPrefix(text, "/add"))
 		h.handleAddClientCommand(ctx, userID, chatID, name)
 	}
+}
+
+func isMainActionOrCommand(text string) bool {
+	return strings.HasPrefix(text, "/") ||
+		text == btnScreenshot ||
+		text == btnScreenshotAI ||
+		text == btnSettings
 }
 
 func (h *Handler) handleStart(ctx context.Context, userID, chatID int64) {
@@ -312,6 +383,14 @@ func (h *Handler) handleCallback(ctx context.Context, cb *models.CallbackQuery) 
 		return
 	}
 
+	if h.handleRegenCallback(ctx, cb, userID, chatID, msgID, data) {
+		return
+	}
+
+	if h.handleLLMSettingsCallback(ctx, cb, userID, chatID, msgID, data) {
+		return
+	}
+
 	switch {
 	case data == cbSettings:
 		h.answerCallback(ctx, cb.ID, "")
@@ -445,11 +524,41 @@ func (h *Handler) buildSettingsView(ctx context.Context, userID int64) (string, 
 		return "", nil, err
 	}
 
+	modelsList, err := h.store.ListModels(ctx, userID)
+	if err != nil {
+		return "", nil, err
+	}
+
+	promptsList, err := h.store.ListPrompts(ctx, userID)
+	if err != nil {
+		return "", nil, err
+	}
+
 	activeSummary := "не выбран"
 
 	for _, c := range clients {
 		if c.ID == settings.ActiveClientID {
 			activeSummary = fmt.Sprintf("%s (%s)", c.Name, onlineLabel(h.hub.IsOnline(c.ID)))
+
+			break
+		}
+	}
+
+	activeModelSummary := "не выбрана"
+
+	for _, m := range modelsList {
+		if m.ID == settings.ActiveModelID {
+			activeModelSummary = fmt.Sprintf("%s (%s)", m.DisplayName, m.ProviderName)
+
+			break
+		}
+	}
+
+	activePromptSummary := store.DefaultPromptName
+
+	for _, pr := range promptsList {
+		if pr.ID == settings.ActivePromptID {
+			activePromptSummary = pr.Name
 
 			break
 		}
@@ -461,16 +570,24 @@ func (h *Handler) buildSettingsView(ctx context.Context, userID int64) (string, 
 	}
 
 	text := fmt.Sprintf(
-		"Настройки\nАктивный клиент: %s\nФормат скриншота: %s",
+		"Настройки\nАктивный клиент: %s\nФормат скриншота: %s\nОсновная модель: %s\nАктивный промпт: %s",
 		activeSummary,
 		formatLabel,
+		activeModelSummary,
+		activePromptSummary,
 	)
+
+	promptsCount := max(len(promptsList), 1)
 
 	markup := &models.InlineKeyboardMarkup{
 		InlineKeyboard: [][]models.InlineKeyboardButton{
 			{
 				{Text: fmt.Sprintf("Клиенты (%d)", len(clients)), CallbackData: cbClients},
 				{Text: "Формат: " + formatLabel, CallbackData: cbToggleFormat},
+			},
+			{
+				{Text: fmt.Sprintf("Модели (%d)", len(modelsList)), CallbackData: cbModels},
+				{Text: fmt.Sprintf("Промпты (%d)", promptsCount), CallbackData: cbPrompts},
 			},
 			{
 				{Text: "Обновить", CallbackData: cbSettings},
@@ -668,6 +785,7 @@ func mainReplyKeyboard() *models.ReplyKeyboardMarkup {
 		Keyboard: [][]models.KeyboardButton{
 			{
 				{Text: btnScreenshot},
+				{Text: btnScreenshotAI},
 				{Text: btnSettings},
 			},
 		},

@@ -16,6 +16,7 @@ import (
 type fakeAPI struct {
 	sentMessages   []*tgbot.SendMessageParams
 	editedMessages []*tgbot.EditMessageTextParams
+	editedMarkups  []*tgbot.EditMessageReplyMarkupParams
 	deletedIDs     []int
 	sentPhotos     [][]byte
 	sentDocuments  [][]byte
@@ -31,6 +32,12 @@ func (f *fakeAPI) SendMessage(_ context.Context, params *tgbot.SendMessageParams
 
 func (f *fakeAPI) EditMessageText(_ context.Context, params *tgbot.EditMessageTextParams) (*models.Message, error) {
 	f.editedMessages = append(f.editedMessages, params)
+
+	return &models.Message{ID: params.MessageID}, nil
+}
+
+func (f *fakeAPI) EditMessageReplyMarkup(_ context.Context, params *tgbot.EditMessageReplyMarkupParams) (*models.Message, error) {
+	f.editedMarkups = append(f.editedMarkups, params)
 
 	return &models.Message{ID: params.MessageID}, nil
 }
@@ -177,8 +184,8 @@ func TestStartUsesSingleRowReplyKeyboard(t *testing.T) {
 		t.Fatalf("expected ReplyKeyboardMarkup")
 	}
 
-	if len(kb.Keyboard) != 1 || len(kb.Keyboard[0]) != 2 {
-		t.Fatalf("expected 1 row with 2 buttons, got %d rows", len(kb.Keyboard))
+	if len(kb.Keyboard) != 1 || len(kb.Keyboard[0]) != 3 {
+		t.Fatalf("expected 1 row with 3 buttons, got %d rows, %d buttons", len(kb.Keyboard), len(kb.Keyboard[0]))
 	}
 }
 
