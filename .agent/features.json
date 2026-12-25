@@ -50,7 +50,7 @@
       "User can add multiple models, test a model, edit its parameters, and pick one primary model",
       "User can create, edit, delete, and switch named prompt presets, with one default prompt created automatically"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "screenshot-ai-and-regen",
@@ -60,6 +60,6 @@
       "Tapping `[Повторить]` or `[Другая модель]` replaces the answer message in place using the cached screenshot and original prompt, even after newer messages are sent",
       "Failed regeneration restores the previous answer with an error note instead of losing it"
     ],
-    "passes": false
+    "passes": true
   }
 ]
